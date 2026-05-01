@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+*.egg
+.venv/
+venv/
+
+# Large model files
+models/*.gguf
+models/*.safetensors
+models/.cache/
+models/**/checkpoint-*/
+models/finetuned/
+
+# Generated data (can be re-crawled/re-built)
+data/docs/
+data/chunks/all_chunks.json
+data/embeddings/
+
+# Keep finetuned adapter weights (small) and training data
+!models/finetuned/
+
+# Node
+frontend/node_modules/
+frontend/dist/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.local
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+
+# Logs
+logs/
+*.log
+
+# Temporary
+checkpoints/
