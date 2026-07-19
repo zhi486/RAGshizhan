@@ -18,18 +18,21 @@ app = FastAPI(
 )
 
 @app.on_event("startup")
-async def preload_models():
-    """启动时预加载模型（同步等待，加载完才接受请求）"""
+async def startup_event():
+    """启动时初始化 Embedding + BM25 索引（LLM 懒加载，首次提问时才加载）"""
     import asyncio
     import threading
+
     done = threading.Event()
-    def _load():
-        from src.api.routes.rag import preload_llm
-        print("[启动] 预加载 LLM 模型...")
-        preload_llm()
-        print("[启动] LLM 模型加载完成")
+
+    def _init():
+        print("[启动] 初始化 Embedding + BM25 索引...")
+        from src.api.routes.rag import get_pipeline
+        get_pipeline()  # 只初始化 embedding + retriever，不触发 LLM 下载
+        print("[启动] 索引就绪，服务可用")
         done.set()
-    threading.Thread(target=_load, daemon=True).start()
+
+    threading.Thread(target=_init, daemon=True).start()
     await asyncio.get_event_loop().run_in_executor(None, done.wait)
 
 # CORS 配置

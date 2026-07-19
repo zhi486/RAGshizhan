@@ -9,9 +9,10 @@ venv/
 
 # Large model files
 models/*.gguf
-models/*.safetensors
+# *.safetensors handled by Git LFS
 models/.cache/
 models/**/checkpoint-*/
+models/**/runs/
 models/finetuned/
 
 # Generated data (can be re-crawled/re-built)
@@ -50,3 +51,9 @@ logs/
 
 # Temporary
 checkpoints/
+
+# Local config / agent data
+.claude/
+.claude-flow/
+.swarm/
+ruvector.db

@@ -198,10 +198,14 @@ def start_embedding_training(epochs: int, batch_size: int, lr: float):
 
     def _run():
         try:
-            from sentence_transformers import (
-                SentenceTransformer, InputExample, losses, evaluation,
+            from sentence_transformers import SentenceTransformer
+            from sentence_transformers.sentence_transformer.trainer import SentenceTransformerTrainer
+            from sentence_transformers.sentence_transformer.training_args import (
+                SentenceTransformerTrainingArguments,
             )
-            from torch.utils.data import DataLoader
+            from sentence_transformers import losses, evaluation
+            from datasets import Dataset
+            import transformers
 
             embed_ts.add_log("加载基础模型 BAAI/bge-small-zh-v1.5 ...")
             model = SentenceTransformer("BAAI/bge-small-zh-v1.5")
@@ -213,56 +217,97 @@ def start_embedding_training(epochs: int, batch_size: int, lr: float):
                 raw = json.load(f)
             embed_ts.add_log(f"加载 {len(raw)} 条三元组")
 
-            examples = [
-                InputExample(texts=[item["query"], item["positive"], item["negative"]])
+            valid = [
+                {"anchor": item["query"], "positive": item["positive"], "negative": item["negative"]}
                 for item in raw if item.get("positive") and item.get("negative")
             ]
-            embed_ts.add_log(f"有效样本: {len(examples)}")
+            embed_ts.add_log(f"有效样本: {len(valid)}")
 
-            split = int(len(examples) * 0.9)
-            train_ex = examples[:split]
-            eval_ex = examples[split:]
+            split = int(len(valid) * 0.9)
+            train_dataset = Dataset.from_list(valid[:split])
+            eval_dataset = Dataset.from_list(valid[split:])
 
-            loader = DataLoader(train_ex, shuffle=True, batch_size=batch_size)
             loss_fn = losses.TripletLoss(model)
 
-            evaluator = evaluation.TripletEvaluator.from_input_examples(eval_ex)
             output_path = str(FINETUNE_OUT / "bge-small-zh-finetuned")
 
-            embed_ts.add_log("开始训练...")
-
-            # 自定义进度回调（sentence-transformers callback 在每个 eval step 调用）
-            def cb(score, epoch, steps):
-                if score is not None:
-                    embed_ts.add_acc(steps, score * 100)
-                    embed_ts.add_log(f"Epoch {epoch}, Step {steps}, Eval Acc: {score:.4f}")
-                embed_ts.set_progress(
-                    (epoch * len(loader) + min(steps, len(loader))) / (len(loader) * epochs)
-                )
-
-            model.fit(
-                train_objectives=[(loader, loss_fn)],
-                evaluator=evaluator,
-                epochs=epochs,
-                evaluation_steps=max(1, len(loader) // 2),
-                warmup_steps=int(len(loader) * 0.1),
-                output_path=output_path,
-                save_best_model=True,
-                optimizer_params={"lr": lr},
-                show_progress_bar=True,
-                callback=cb,
+            # 评估器（周期性验证准确率）
+            eval_anchors = [d["anchor"] for d in valid[split:]]
+            eval_positives = [d["positive"] for d in valid[split:]]
+            eval_negatives = [d["negative"] for d in valid[split:]]
+            triplet_evaluator = evaluation.TripletEvaluator(
+                anchors=eval_anchors,
+                positives=eval_positives,
+                negatives=eval_negatives,
+                name="dev",
+                show_progress_bar=False,
             )
 
-            # 训练完成后插入 loss 采样（从模型记录中获取最后 loss）
-            embed_ts.add_log("训练完成！")
+            # 自定义 callback 捕获每步 loss + 评估准确率
+            class LoggingCallback(transformers.TrainerCallback):
+                def on_log(self, args, state, control, logs=None, **kw):
+                    if logs and "loss" in logs:
+                        step = state.global_step
+                        loss_val = logs["loss"]
+                        embed_ts.add_loss(step, loss_val)
+                        if step % 5 == 0 or step == 1:
+                            embed_ts.add_log(
+                                f"Step {step} | Loss {loss_val:.4f}"
+                            )
+                        embed_ts.set_progress(
+                            step / max(1, len(train_dataset) // batch_size * epochs)
+                        )
+
+                def on_evaluate(self, args, state, control, metrics=None, **kw):
+                    if metrics:
+                        for key, val in metrics.items():
+                            if "accuracy" in key and isinstance(val, (int, float)):
+                                embed_ts.add_acc(state.global_step, val * 100)
+                                embed_ts.add_log(
+                                    f"Step {state.global_step} | Eval Acc: {val*100:.2f}%"
+                                )
+
+            training_args = SentenceTransformerTrainingArguments(
+                output_dir=output_path,
+                per_device_train_batch_size=batch_size,
+                num_train_epochs=epochs,
+                learning_rate=lr,
+                fp16=True,
+                logging_steps=1,
+                eval_strategy="steps",
+                eval_steps=max(1, len(train_dataset) // batch_size // 2),
+                save_strategy="best",
+                save_total_limit=1,
+                warmup_ratio=0.1,
+                lr_scheduler_type="cosine",
+                report_to="none",
+                disable_tqdm=False,
+                load_best_model_at_end=True,
+                metric_for_best_model="dev_cosine_accuracy",
+            )
+
+            trainer = SentenceTransformerTrainer(
+                model=model,
+                args=training_args,
+                train_dataset=train_dataset,
+                eval_dataset=eval_dataset,
+                loss=loss_fn,
+                evaluator=triplet_evaluator,
+                callbacks=[LoggingCallback()],
+            )
+
+            embed_ts.add_log(f"开始训练 ({epochs} epochs, {len(train_dataset)} 样本)...")
+            trainer.train()
+
+            # 保存模型
+            model.save_pretrained(output_path)
+            embed_ts.add_log(f"模型已保存至 {output_path}")
 
             # 最终评估
-            embed_ts.add_log("运行评估...")
-            correct, total = 0, min(200, len(raw))
-            for item in raw[:total]:
-                if not item.get("positive") or not item.get("negative"):
-                    continue
-                q = model.encode(item["query"], normalize_embeddings=True)
+            embed_ts.add_log("运行最终评估...")
+            correct, total = 0, min(200, len(valid))
+            for item in valid[:total]:
+                q = model.encode(item["anchor"], normalize_embeddings=True)
                 p = model.encode(item["positive"], normalize_embeddings=True)
                 n = model.encode(item["negative"], normalize_embeddings=True)
                 if float(np.dot(q, p)) > float(np.dot(q, n)):

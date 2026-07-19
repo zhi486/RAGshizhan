@@ -144,26 +144,49 @@ def cmd_agent():
 
 
 def cmd_ui():
-    """启动 Web UI"""
-    from src.ui.gradio_app import main
+    """启动 FastAPI 后端服务"""
+    import uvicorn
+    from src.api.app import app
+    print("=" * 50)
+    print("  RAGshizhan API 后端")
+    print("=" * 50)
+    print()
+    print("  后端地址: http://127.0.0.1:8000")
+    print("  API 文档: http://127.0.0.1:8000/docs")
+    print()
+    print("  前端请另开终端: cd frontend && npm run dev")
+    print("  前端地址: http://localhost:5173")
+    print("=" * 50)
+    uvicorn.run(app, host="127.0.0.1", port=8000)
+
+
+def cmd_finetune_ui():
+    """启动微调操作界面"""
+    from src.ui.finetune_ui import main
     main()
 
 
 def cmd_download():
-    """下载模型"""
-    from src.models.download_model import download_llm, download_embedding_model
-
+    """下载所有模型到本地缓存（一次性，之后启动无需下载）"""
     print("=" * 50)
-    print("  下载模型")
+    print("  模型下载（一次性，之后启动秒开）")
     print("=" * 50)
 
-    print("\n[1/2] 下载 Embedding 模型...")
-    download_embedding_model()
+    # 1. Embedding 模型 (~100MB)
+    print("\n[1/2] 下载 Embedding 模型: BAAI/bge-small-zh-v1.5...")
+    from sentence_transformers import SentenceTransformer
+    SentenceTransformer("BAAI/bge-small-zh-v1.5")
+    print("  Embedding 模型下载完成")
 
-    print("\n[2/2] 下载 LLM 模型...")
-    download_llm()
+    # 2. LLM 模型 (~6GB, 4-bit 量化后显存约 2GB)
+    print("\n[2/2] 下载 LLM 模型: Qwen/Qwen2.5-3B-Instruct (~6GB)...")
+    from huggingface_hub import snapshot_download
+    snapshot_download("Qwen/Qwen2.5-3B-Instruct")
+    print("  LLM 模型下载完成")
 
-    print("\n全部下载完成！")
+    print("\n" + "=" * 50)
+    print("  全部下载完成！现在启动 --ui 即可秒开")
+    print("=" * 50)
 
 
 def cmd_generate_data():
@@ -229,25 +252,19 @@ def cmd_eval():
             print(f"  [{i}] [{source}] score={score:.3f}: {text_preview}...")
 
 
-def cmd_finetune_ui():
-    """启动微调操作界面"""
-    from src.ui.finetune_ui import main
-    main()
-
-
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("用法: python src/main.py [命令]")
         print("")
         print("命令:")
-        print("  --build-index    构建知识库索引（采集+分块+向量化）")
-        print("  --query          命令行交互查询")
-        print("  --agent          启动 Agent 模式")
-        print("  --ui             启动 Gradio Web 界面")
-        print("  --finetune-ui    启动微调操作界面")
-        print("  --download       下载模型")
-        print("  --generate-data  生成微调训练数据")
-        print("  --eval           评估检索质量")
+        print("  python src/main.py --build-index     构建知识库索引（采集+分块+向量化）")
+        print("  python src/main.py --query           命令行交互查询")
+        print("  python src/main.py --agent           启动 Agent 模式")
+        print("  python src/main.py --ui              启动 API 后端 (端口 8000)")
+        print("  python src/main.py --finetune-ui     启动微调操作界面 (端口 7870)")
+        print("  python src/main.py --download        下载模型（仅首次）")
+        print("  python src/main.py --generate-data   生成微调训练数据")
+        print("  python src/main.py --eval            评估检索质量")
         sys.exit(1)
 
     cmd = sys.argv[1]
